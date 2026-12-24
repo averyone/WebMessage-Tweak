@@ -28,6 +28,7 @@ public class WebMessageServer: NSObject {
   var watcher: IPCWatcher!
   var clients: [WebSocket] = []
   var payloadData: Data = Data.init()
+  let displayNames = NSCache<NSString, NSArray>() // Emptied at the start of each request
 }
 
 public extension WebMessageServer {
@@ -348,15 +349,18 @@ extension WebMessageServer {
   }
   
   private func serverHandleChats(webSocket: WebSocket, data: JSON) {
+    displayNames.removeAllObjects()
     let chats = try! db!.prepare("""
-        SELECT CMJ.chat_id, chat_identifier, text, cache_has_attachments, max(message."date"),
+        SELECT chat.ROWID, chat_identifier, text, cache_has_attachments, max(message."date"),
                last_read_message_timestamp, is_from_me, item_type, is_read,
                associated_message_guid, handle.id FROM "chat"
-        INNER JOIN "chat_message_join" AS CMJ ON (CMJ."chat_id" = "chat"."ROWID")
-        INNER JOIN "message" ON ("message"."ROWID" = "message_id")
-        INNER JOIN "chat_handle_join" AS CHJ ON (CHJ."chat_id" = chat.ROWID)
+        INNER JOIN "message" ON ("message"."ROWID" =
+          (SELECT m."ROWID" FROM "chat_message_join" AS CMJ
+           INNER JOIN "message" AS m ON (m."ROWID" = CMJ."message_id")
+           WHERE CMJ."chat_id" = "chat"."ROWID" AND m.text NOT NULL
+           ORDER BY CMJ."message_date" DESC LIMIT 1))
         LEFT JOIN "handle" ON (handle."ROWID" = message."handle_id")
-        WHERE text NOT NULL
+        WHERE EXISTS (SELECT 1 FROM "chat_handle_join" AS CHJ WHERE CHJ."chat_id" = "chat"."ROWID")
         GROUP BY chat_identifier
         ORDER BY "message"."date" DESC
         LIMIT ? OFFSET ?
@@ -395,17 +399,20 @@ extension WebMessageServer {
   }
   
   private func serverHandleMessages(webSocket: WebSocket, data: JSON) {
+    displayNames.removeAllObjects()
     let id = data["id"].string ?? "0"
     let messages = try! db!.prepare("""
-        SELECT message_id, service_name, text, date, is_from_me, cache_has_attachments, chat.room_name,
-               chat_identifier, handle.id, date_delivered, date_read, message.guid, subject, payload_data, balloon_bundle_id FROM "message"
-        INNER JOIN "chat_message_join" AS CMJ ON ("message_id" = "message"."ROWID")
-        LEFT JOIN "chat" ON ("chat"."ROWID" = CMJ."chat_id")
+        SELECT message.ROWID, service_name, text, date, is_from_me, cache_has_attachments, chat.room_name,
+               chat_identifier, handle.id, date_delivered, date_read, message.guid, subject, payload_data, balloon_bundle_id FROM "chat"
+        CROSS JOIN "message" ON ("message"."ROWID" IN
+          (SELECT CMJ."message_id" FROM "chat_message_join" AS CMJ
+           CROSS JOIN "message" AS m ON (m."ROWID" = CMJ."message_id")
+           WHERE CMJ."chat_id" = "chat"."ROWID" AND m.associated_message_guid IS NULL
+           ORDER BY CMJ."message_date" DESC, CMJ."message_id" DESC LIMIT ?2 + ?3))
         LEFT JOIN "handle" ON (handle."ROWID" = message."handle_id")
-        WHERE chat.chat_identifier = ?
-        AND associated_message_guid IS NULL
-        ORDER BY "message"."date" DESC
-        LIMIT ? OFFSET ?
+        WHERE chat.chat_identifier = ?1
+        ORDER BY "message"."date" DESC, "message"."ROWID" DESC
+        LIMIT ?2 OFFSET ?3
       """)
     
     var messagesJson : [[String:Any]] = [[String:Any]]()
@@ -474,7 +481,7 @@ extension WebMessageServer {
         
         if (type == "image/heic" || filename.components(separatedBy: ".").last! == "heic") && transcode {
           let image = UIImage(contentsOfFile: safePath)
-          imageData = image?.pngData() ?? Data.init(capacity: 0)
+          imageData = image?.jpegData(compressionQuality: 1) ?? Data.init(capacity: 0)
         } else if type == "video/quicktime" && transcode {
           let transcodedVideo = transcodeVideo(at: URL(fileURLWithPath: safePath))
           let transcodedData = transcodedVideo.0
@@ -525,15 +532,13 @@ extension WebMessageServer {
     if let docidStr = request.params["docid"]  {
       if docidStr.prefix(4) == "chat" && !docidStr.contains("@") && docidStr.count >= 20 {
         let groupAvatar = try! db!.prepare("""
-                            SELECT filename FROM attachment
-                            WHERE ROWID in
-                              (SELECT attachment_id FROM message_attachment_join WHERE message_id in
-                                (SELECT ROWID FROM message WHERE group_action_type IS 1 AND cache_has_attachments IS 1 AND ROWID IN
-                                  (SELECT message_id FROM chat_message_join WHERE chat_id IN
-                                    (SELECT ROWID FROM chat WHERE chat_identifier IS ?)
-                                  ) ORDER BY date DESC
-                                )
-                              )
+                            SELECT filename FROM chat
+                            INNER JOIN chat_message_join AS CMJ ON (CMJ.chat_id = chat.ROWID)
+                            CROSS JOIN message_attachment_join AS MAJ ON (MAJ.message_id = CMJ.message_id)
+                            CROSS JOIN message ON (message.ROWID = CMJ.message_id)
+                            INNER JOIN attachment ON (attachment.ROWID = MAJ.attachment_id)
+                            WHERE chat_identifier = ? AND group_action_type = 1 AND cache_has_attachments = 1
+                            ORDER BY message.date DESC
                             LIMIT 1
         """)
         
@@ -678,6 +683,16 @@ extension WebMessageServer {
   }
 
   func getDisplayName(chat_id: String) -> [Any] {
+    if let cached = displayNames.object(forKey: chat_id as NSString) as? [Any] {
+      return cached
+    }
+    
+    let result = findDisplayName(chat_id: chat_id)
+    displayNames.setObject(result as NSArray, forKey: chat_id as NSString)
+    return result
+  }
+  
+  private func findDisplayName(chat_id: String) -> [Any] {
     var display_name: String = ""
     var docid: Int = 0
 
@@ -804,7 +819,7 @@ extension WebMessageServer {
     
     let reactions = try! db!.prepare("""
                     SELECT message_id, service_name, text, max(date), is_from_me, chat.room_name, chat_identifier,
-                           date_delivered, date_read, message.guid, associated_message_type, associated_message_guid FROM "message"
+                           date_delivered, date_read, message.guid, associated_message_type, associated_message_guid, handle.id FROM "message"
                     INNER JOIN "chat_message_join" AS CMJ ON ("message_id" = "message"."ROWID")
                     LEFT JOIN "chat" ON ("chat"."ROWID" = CMJ."chat_id")
                     LEFT JOIN "handle" ON (handle."ROWID" = message."handle_id")
@@ -828,6 +843,10 @@ extension WebMessageServer {
       reactionJson["guid"] = reaction[9] ?? ""
       reactionJson["personId"] = reactionJson["chatId"]
       reactionJson["reactionType"] = reaction[10]!
+      
+      let authorData = getDisplayName(chat_id: reaction[12] as? String ?? "")
+      reactionJson["author"] = authorData[0]
+      reactionJson["authorDocid"] = authorData[1]
       
       if (reaction[11] as! String).prefix(2) == "bp" {
         let associated_message_guid_split = (reaction[11] as! String).split(separator: ":")
@@ -857,6 +876,7 @@ extension WebMessageServer {
   
   func getTextByGUID(guid: String, webSocket: WebSocket? = nil) {
     DispatchQueue.main.async {
+      self.displayNames.removeAllObjects()
       var messagesJson : [[String:Any]] = [[String:Any]]()
       var chat_id = ""
       var isMe = false
@@ -990,14 +1010,16 @@ extension WebMessageServer {
   
   func getChat(chat_id: String) -> [[String:Any]] {
     let chats = try! db!.prepare("""
-        SELECT CMJ.chat_id, chat_identifier, text, cache_has_attachments, max(message."date"),
+        SELECT chat.ROWID, chat_identifier, text, cache_has_attachments, max(message."date"),
                last_read_message_timestamp, is_from_me, item_type, is_read,
                associated_message_guid, handle.id FROM "chat"
-        INNER JOIN "chat_message_join" AS CMJ ON (CMJ."chat_id" = "chat"."ROWID")
-        INNER JOIN "message" ON ("message"."ROWID" = "message_id")
-        INNER JOIN "chat_handle_join" AS CHJ ON (CHJ."chat_id" = chat.ROWID)
+        INNER JOIN "message" ON ("message"."ROWID" =
+          (SELECT m."ROWID" FROM "chat_message_join" AS CMJ
+           INNER JOIN "message" AS m ON (m."ROWID" = CMJ."message_id")
+           WHERE CMJ."chat_id" = "chat"."ROWID" AND m.text NOT NULL
+           ORDER BY CMJ."message_date" DESC LIMIT 1))
         LEFT JOIN "handle" ON (handle."ROWID" = message."handle_id")
-        WHERE chat_identifier = "\(chat_id)" AND text NOT NULL
+        WHERE chat_identifier = "\(chat_id)" AND EXISTS (SELECT 1 FROM "chat_handle_join" AS CHJ WHERE CHJ."chat_id" = "chat"."ROWID")
         GROUP BY chat_identifier
         ORDER BY "message"."date" DESC
         LIMIT 1
