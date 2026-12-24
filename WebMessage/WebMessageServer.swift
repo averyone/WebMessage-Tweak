@@ -349,14 +349,16 @@ extension WebMessageServer {
   
   private func serverHandleChats(webSocket: WebSocket, data: JSON) {
     let chats = try! db!.prepare("""
-        SELECT CMJ.chat_id, chat_identifier, text, cache_has_attachments, max(message."date"),
+        SELECT chat.ROWID, chat_identifier, text, cache_has_attachments, max(message."date"),
                last_read_message_timestamp, is_from_me, item_type, is_read,
                associated_message_guid, handle.id FROM "chat"
-        INNER JOIN "chat_message_join" AS CMJ ON (CMJ."chat_id" = "chat"."ROWID")
-        INNER JOIN "message" ON ("message"."ROWID" = "message_id")
-        INNER JOIN "chat_handle_join" AS CHJ ON (CHJ."chat_id" = chat.ROWID)
+        INNER JOIN "message" ON ("message"."ROWID" =
+          (SELECT m."ROWID" FROM "chat_message_join" AS CMJ
+           INNER JOIN "message" AS m ON (m."ROWID" = CMJ."message_id")
+           WHERE CMJ."chat_id" = "chat"."ROWID" AND m.text NOT NULL
+           ORDER BY CMJ."message_date" DESC LIMIT 1))
         LEFT JOIN "handle" ON (handle."ROWID" = message."handle_id")
-        WHERE text NOT NULL
+        WHERE EXISTS (SELECT 1 FROM "chat_handle_join" AS CHJ WHERE CHJ."chat_id" = "chat"."ROWID")
         GROUP BY chat_identifier
         ORDER BY "message"."date" DESC
         LIMIT ? OFFSET ?
@@ -994,14 +996,16 @@ extension WebMessageServer {
   
   func getChat(chat_id: String) -> [[String:Any]] {
     let chats = try! db!.prepare("""
-        SELECT CMJ.chat_id, chat_identifier, text, cache_has_attachments, max(message."date"),
+        SELECT chat.ROWID, chat_identifier, text, cache_has_attachments, max(message."date"),
                last_read_message_timestamp, is_from_me, item_type, is_read,
                associated_message_guid, handle.id FROM "chat"
-        INNER JOIN "chat_message_join" AS CMJ ON (CMJ."chat_id" = "chat"."ROWID")
-        INNER JOIN "message" ON ("message"."ROWID" = "message_id")
-        INNER JOIN "chat_handle_join" AS CHJ ON (CHJ."chat_id" = chat.ROWID)
+        INNER JOIN "message" ON ("message"."ROWID" =
+          (SELECT m."ROWID" FROM "chat_message_join" AS CMJ
+           INNER JOIN "message" AS m ON (m."ROWID" = CMJ."message_id")
+           WHERE CMJ."chat_id" = "chat"."ROWID" AND m.text NOT NULL
+           ORDER BY CMJ."message_date" DESC LIMIT 1))
         LEFT JOIN "handle" ON (handle."ROWID" = message."handle_id")
-        WHERE chat_identifier = "\(chat_id)" AND text NOT NULL
+        WHERE chat_identifier = "\(chat_id)" AND EXISTS (SELECT 1 FROM "chat_handle_join" AS CHJ WHERE CHJ."chat_id" = "chat"."ROWID")
         GROUP BY chat_identifier
         ORDER BY "message"."date" DESC
         LIMIT 1
