@@ -28,6 +28,7 @@ public class WebMessageServer: NSObject {
   var watcher: IPCWatcher!
   var clients: [WebSocket] = []
   var payloadData: Data = Data.init()
+  let displayNames = NSCache<NSString, NSArray>() // Emptied at the start of each request
 }
 
 public extension WebMessageServer {
@@ -348,6 +349,7 @@ extension WebMessageServer {
   }
   
   private func serverHandleChats(webSocket: WebSocket, data: JSON) {
+    displayNames.removeAllObjects()
     let chats = try! db!.prepare("""
         SELECT chat.ROWID, chat_identifier, text, cache_has_attachments, max(message."date"),
                last_read_message_timestamp, is_from_me, item_type, is_read,
@@ -397,6 +399,7 @@ extension WebMessageServer {
   }
   
   private func serverHandleMessages(webSocket: WebSocket, data: JSON) {
+    displayNames.removeAllObjects()
     let id = data["id"].string ?? "0"
     let messages = try! db!.prepare("""
         SELECT message_id, service_name, text, date, is_from_me, cache_has_attachments, chat.room_name,
@@ -680,6 +683,16 @@ extension WebMessageServer {
   }
 
   func getDisplayName(chat_id: String) -> [Any] {
+    if let cached = displayNames.object(forKey: chat_id as NSString) as? [Any] {
+      return cached
+    }
+    
+    let result = findDisplayName(chat_id: chat_id)
+    displayNames.setObject(result as NSArray, forKey: chat_id as NSString)
+    return result
+  }
+  
+  private func findDisplayName(chat_id: String) -> [Any] {
     var display_name: String = ""
     var docid: Int = 0
 
@@ -863,6 +876,7 @@ extension WebMessageServer {
   
   func getTextByGUID(guid: String, webSocket: WebSocket? = nil) {
     DispatchQueue.main.async {
+      self.displayNames.removeAllObjects()
       var messagesJson : [[String:Any]] = [[String:Any]]()
       var chat_id = ""
       var isMe = false
