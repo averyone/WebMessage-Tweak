@@ -27,7 +27,7 @@ If you would like to support my work, you can donate using [this link](https://p
 This package uses [MonkeyDev](https://github.com/AloneMonkey/MonkeyDev/wiki/Installation) for its environment, alongside Theos for the Preferences.
 
 ## MCP server (read-only)
-The tweak can also serve your messages to AI assistants over the [Model Context Protocol](https://modelcontextprotocol.io). It can list chats, read messages, find contacts and view images. It can't send, delete or mark anything as read.
+The tweak can also serve your messages to AI assistants over the [Model Context Protocol](https://modelcontextprotocol.io). It can list chats, read messages, search for words or phrases across every conversation, find contacts and view images. It can't send, delete or mark anything as read.
 
 It is off until you create a token on the device, then restart the tweak:
 
