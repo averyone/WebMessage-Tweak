@@ -53,6 +53,8 @@ private func integer(_ description: String, _ range: ClosedRange<Int>, default v
 
 private let limits = 1...100
 private let offsets = 0...1_000_000
+private let contexts = 0...20
+private let maxQueryLength = 200
 
 private let tools = [
   tool("list_chats", "List chats", "List conversations, most recent first, with the latest message and whether it is unread.", [
@@ -60,15 +62,28 @@ private let tools = [
     "offset": integer("How many chats to skip, for paging", offsets, default: 0)
   ]),
   tool("read_messages", "Read messages", "Read messages in one chat, newest first. Does not mark them as read.", [
-    "chat_id": ["type": "string", "description": "A chat_id from list_chats or find_contact"],
+    "chat_id": ["type": "string", "description": "A chat_id from list_chats, search_messages or find_contact"],
     "limit": integer("How many messages to return", limits, default: 25),
     "offset": integer("How many of the newest messages to skip, for paging back", offsets, default: 0)
   ], required: ["chat_id"]),
+  tool("search_messages", "Search messages", """
+    Search the text of every conversation, newest match first. Returns excerpts, each with its chat_id, chat name and the messages \
+    around the match in the order they were sent. Matching messages have "match": true, and matches close together share an excerpt. \
+    There are no more matches once fewer than limit are returned.
+    """, [
+    "query": ["type": "string", "minLength": 1, "maxLength": maxQueryLength, "description": """
+      Words that must all appear in the same message, in any order. Put "double quotes" around an exact phrase. \
+      Ignores case, and also matches inside longer words. If nothing is found, try fewer or different words.
+      """],
+    "context": integer("How many messages to include before and after each match", contexts, default: 3),
+    "limit": integer("How many matching messages to return", limits, default: 10),
+    "offset": integer("How many of the newest matches to skip, for paging back", offsets, default: 0)
+  ], required: ["query"]),
   tool("find_contact", "Find a contact", "Find contacts by part of a name, phone number or email. chat_id is included if there is a conversation with them.", [
     "query": ["type": "string", "description": "Part of a name, phone number or email", "minLength": 2]
   ], required: ["query"]),
   tool("get_attachment", "View an image", "View an image attached to a message. Other kinds of attachment can't be opened.", [
-    "attachment_id": ["type": "integer", "description": "An attachment id from read_messages"]
+    "attachment_id": ["type": "integer", "description": "An attachment id from read_messages or search_messages"]
   ], required: ["attachment_id"])
 ]
 
@@ -222,6 +237,9 @@ extension WebMessageServer {
       case "read_messages":
         return try text(readMessages(chat: string(arguments, "chat_id"), limit: number(arguments, "limit", limits, 25),
                                      offset: number(arguments, "offset", offsets, 0)))
+      case "search_messages":
+        return try text(searchMessages(string(arguments, "query"), context: number(arguments, "context", contexts, 3),
+                                       limit: number(arguments, "limit", limits, 10), offset: number(arguments, "offset", offsets, 0)))
       case "find_contact":
         return try text(findContact(string(arguments, "query", minLength: 2)))
       case "get_attachment":
@@ -260,6 +278,94 @@ extension WebMessageServer {
         result["reactions"] = reactions
       }
       return result
+    }
+  }
+  
+  private func searchMessages(_ query: String, context: Int, limit: Int, offset: Int) throws -> [[String: Any]] {
+    guard query.unicodeScalars.count <= maxQueryLength else {
+      throw ToolError(message: "query must be at most \(maxQueryLength) characters.")
+    }
+    let patterns = searchPatterns(query)
+    if patterns.isEmpty {
+      throw ToolError(message: "query must contain at least one word.")
+    }
+    
+    displayNames.removeAllObjects()
+    let matches = try db!.prepare("""
+        SELECT message.ROWID, CMJ.message_date, chat_identifier FROM message
+        CROSS JOIN chat_message_join AS CMJ ON (CMJ.ROWID = (SELECT ROWID FROM chat_message_join WHERE message_id = message.ROWID LIMIT 1))
+        CROSS JOIN chat ON (chat.ROWID = CMJ.chat_id)
+        WHERE associated_message_guid IS NULL AND \(patterns.map { _ in "text LIKE ? ESCAPE '\\'" }.joined(separator: " AND "))
+        ORDER BY message.date DESC, message.ROWID DESC
+        LIMIT \(limit) OFFSET \(offset)
+      """, patterns)
+    
+    var excerpts: [(chat: String, ids: [Int64], messages: [[String: Any]])] = []
+    for match in matches {
+      let id = match[0] as! Int64, date = match[1] as! Int64, chat = match[2] as! String
+      let older = try nearbyMessages(chat: chat, date: date, id: id, older: true, limit: context + 1) // Includes the match
+      let newer = try nearbyMessages(chat: chat, date: date, id: id, older: false, limit: context)
+      let nearby = older.reversed() + newer
+      
+      // Matches run from newest to oldest, so one that overlaps an excerpt can only extend its start
+      var index = excerpts.count
+      if let last = excerpts.lastIndex(where: { $0.chat == chat }), nearby.contains(where: { excerpts[last].ids.contains($0.id) }) {
+        index = last
+      } else {
+        excerpts.append((chat, [], []))
+      }
+      let added = nearby.filter { !excerpts[index].ids.contains($0.id) }
+      excerpts[index].ids.insert(contentsOf: added.map { $0.id }, at: 0)
+      excerpts[index].messages.insert(contentsOf: added.map { $0.message }, at: 0)
+      if let position = excerpts[index].ids.firstIndex(of: id) {
+        excerpts[index].messages[position]["match"] = true
+      }
+    }
+    
+    return excerpts.map { ["chat_id": $0.chat, "name": getDisplayName(chat_id: $0.chat)[0], "messages": $0.messages] }
+  }
+  
+  /// Turns a query into one LIKE pattern for each word or quoted phrase
+  private func searchPatterns(_ query: String) -> [String] {
+    let parts = query.split(omittingEmptySubsequences: false) { "\"“”".contains($0) }
+    let terms = parts.enumerated().flatMap { index, part in
+      index % 2 == 1 ? [part.trimmingCharacters(in: .whitespacesAndNewlines)] : part.split { $0.isWhitespace }.map(String.init)
+    }
+    return terms.filter { !$0.isEmpty }.map { term in
+      let pattern = term.map { character -> String in
+        // iPhones type curly apostrophes, so let any apostrophe match any other
+        "'‘’".contains(character) ? "_" : "%_\\".contains(character) ? "\\\(character)" : String(character)
+      }
+      return "%" + pattern.joined() + "%"
+    }
+  }
+  
+  /// Messages in a chat up to and including the given one, newest first, or the ones after it, oldest first
+  private func nearbyMessages(chat: String, date: Int64, id: Int64, older: Bool, limit: Int) throws -> [(id: Int64, message: [String: Any])] {
+    let order = older ? "DESC" : "ASC"
+    let rows = try db!.prepare("""
+        SELECT message.ROWID, text, date, is_from_me, cache_has_attachments, handle.id FROM chat
+        CROSS JOIN message ON (message.ROWID IN
+          (SELECT CMJ.message_id FROM chat_message_join AS CMJ
+           CROSS JOIN message AS m ON (m.ROWID = CMJ.message_id)
+           WHERE CMJ.chat_id = chat.ROWID AND (CMJ.message_date, CMJ.message_id) \(older ? "<=" : ">") (?2, ?3)
+             AND m.associated_message_guid IS NULL AND (m.text NOT NULL OR m.cache_has_attachments = 1)
+           ORDER BY CMJ.message_date \(order), CMJ.message_id \(order) LIMIT ?4))
+        LEFT JOIN handle ON (handle.ROWID = message.handle_id)
+        WHERE chat_identifier = ?1
+        GROUP BY message.ROWID
+        ORDER BY date \(order), message.ROWID \(order)
+        LIMIT ?4
+      """, chat, date, id, limit)
+    
+    return rows.map { row in
+      let id = row[0] as! Int64
+      let author: [String: Any] = ["sender": row[3]!, "author": getDisplayName(chat_id: row[5] as? String ?? "")[0]]
+      var message: [String: Any] = ["from": sender(author), "date": self.date((row[2] as! Int64 + 978307200000000000) / 1000000), "text": clean(row[1])]
+      if row[4] as? Int64 == 1 {
+        message["attachments"] = listAttachments(message: id)
+      }
+      return (id, message)
     }
   }
   
