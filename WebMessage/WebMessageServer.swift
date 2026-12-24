@@ -21,6 +21,7 @@ public class WebMessageServer: NSObject {
   var contactsDB: Connection?
   var imageDB: Connection?
   var server: Server!
+  var mcpServer: Server?
   var webSocketClient: WebSocketClient!
   var port: Int!
   var enableSSL: Bool!
@@ -54,6 +55,8 @@ public extension WebMessageServer {
     db = try! Connection("/var/mobile/Library/SMS/sms.db")
     contactsDB = try! Connection("/private/var/mobile/Library/AddressBook/AddressBook.sqlitedb")
     imageDB = try! Connection("/private/var/mobile/Library/AddressBook/AddressBookImages.sqlitedb")
+    
+    startMCP()
     
 //    db!.trace { print($0) }
   }
@@ -349,6 +352,12 @@ extension WebMessageServer {
   }
   
   private func serverHandleChats(webSocket: WebSocket, data: JSON) {
+    let chatsJson = getChats(limit: data["limit"].string ?? "25", offset: data["offset"].string ?? "0")
+    let json = try! JSON(["action":"fetchChats", "data":chatsJson]).rawData()
+    webSocket.send(data: json)
+  }
+  
+  func getChats(limit: String, offset: String) -> [[String:Any]] {
     displayNames.removeAllObjects()
     let chats = try! db!.prepare("""
         SELECT chat.ROWID, chat_identifier, text, cache_has_attachments, max(message."date"),
@@ -367,7 +376,7 @@ extension WebMessageServer {
       """)
     
     var chatsJson : [[String:Any]] = [[String:Any]]()
-    for chat in try! chats.run(data["limit"].string ?? "25", data["offset"].string ?? "0") {
+    for chat in try! chats.run(limit, offset) {
       var chatJson : [String:Any] = [String:Any]()
       
       let contactData = getDisplayName(chat_id: chat[1] as? String ?? "")
@@ -394,13 +403,17 @@ extension WebMessageServer {
       chatsJson.append(chatJson)
     }
     
-    let json = try! JSON(["action":"fetchChats", "data":chatsJson]).rawData()
-    webSocket.send(data: json)
+    return chatsJson
   }
   
   private func serverHandleMessages(webSocket: WebSocket, data: JSON) {
+    let messagesJson = getMessages(id: data["id"].string ?? "0", limit: data["limit"].string ?? "25", offset: data["offset"].string ?? "0")
+    let json = try! JSON(["action":"fetchMessages", "data": messagesJson]).rawData()
+    webSocket.send(data: json)
+  }
+  
+  func getMessages(id: String, limit: String, offset: String, markRead: Bool = true) -> [[String:Any]] {
     displayNames.removeAllObjects()
-    let id = data["id"].string ?? "0"
     let messages = try! db!.prepare("""
         SELECT message.ROWID, service_name, text, date, is_from_me, cache_has_attachments, chat.room_name,
                chat_identifier, handle.id, date_delivered, date_read, message.guid, subject, payload_data, balloon_bundle_id FROM "chat"
@@ -417,7 +430,7 @@ extension WebMessageServer {
     
     var messagesJson : [[String:Any]] = [[String:Any]]()
     
-    for message in try! messages.run(id, data["limit"].string ?? "25", data["offset"].string ?? "0") {
+    for message in try! messages.run(id, limit, offset) {
       var messageJson : [String:Any] = [String:Any]()
       var attachments: [[String]] = []
       
@@ -453,18 +466,17 @@ extension WebMessageServer {
       
       var reactions : [[String:Any]] = [[String:Any]]()
       for n in 0...attachments.count {
-        reactions.append(contentsOf: getReactions(guid: "p:\(n)/"+(messageJson["guid"] as! String)))
+        reactions.append(contentsOf: getReactions(guid: "p:\(n)/"+(messageJson["guid"] as! String), markRead: markRead))
       }
       if messageJson["balloonBundle"] != nil {
-        reactions.append(contentsOf: getReactions(guid: "bp:"+(messageJson["guid"] as! String)))
+        reactions.append(contentsOf: getReactions(guid: "bp:"+(messageJson["guid"] as! String), markRead: markRead))
       }
       messageJson["reactions"] = reactions
       
       messagesJson.append(messageJson)
     }
     
-    let json = try! JSON(["action":"fetchMessages", "data": messagesJson]).rawData()
-    webSocket.send(data: json)
+    return messagesJson
   }
   
   private func serverHandleAttachments(request: HTTPRequest) -> HTTPResponse {
@@ -557,9 +569,15 @@ extension WebMessageServer {
   }
   
   private func serverHandleSearchContacts(request: HTTPRequest) -> HTTPResponse {
+    let json = try! JSON(searchContacts(request.params["text"])).rawData()
+    
+    return HTTPResponse(.ok, headers: .init(dictionaryLiteral: (.contentType, "application/json")), body: json)
+  }
+  
+  func searchContacts(_ text: String?) -> [[String:Any]] {
     var result : [[String:Any]] = [[String:Any]]()
     
-    if let searchStr = request.params["text"]  {
+    if let searchStr = text  {
       let contacts = try! contactsDB!.prepare("""
         SELECT COALESCE(c0First, '') || ' ' || COALESCE(c1Last, '') AS fullname, c16Phone, c17Email FROM ABPersonFullTextSearch_content
         WHERE (c16Phone LIKE ? OR fullname LIKE ? OR c17Email LIKE ?) AND (c16Phone NOT NULL OR c17Email NOT NULL)
@@ -607,9 +625,7 @@ extension WebMessageServer {
       }
     }
     
-    let json = try! JSON(result).rawData()
-    
-    return HTTPResponse(.ok, headers: .init(dictionaryLiteral: (.contentType, "application/json")), body: json)
+    return result
   }
 }
 
@@ -812,7 +828,7 @@ extension WebMessageServer {
     return files
   }
   
-  func getReactions(guid: String) -> [[String:Any]] {
+  func getReactions(guid: String, markRead: Bool = true) -> [[String:Any]] {
     var reactionsJson : [[String:Any]] = [[String:Any]]()
     var chat_id = ""
     var isMe = false
@@ -867,7 +883,7 @@ extension WebMessageServer {
       reactionsJson.append(reactionJson)
     }
     
-    if chat_id != "" && isMe {
+    if markRead && chat_id != "" && isMe {
       sender.setAsRead(chat_id)
     }
     

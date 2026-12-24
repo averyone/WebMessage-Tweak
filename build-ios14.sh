@@ -68,7 +68,7 @@ public typealias WebSocket = Telegraph.WebSocket' > "$OBJ/WebSocketAlias.swift"
 
 cc -I "$DEPS/MRYIPC" -c WebMessage/IPCSender.m -o "$OBJ/IPCSender.o"
 swift -module-name WebMessage -import-objc-header WebMessage/WebMessage-Bridging-Header.h -Xcc -I"$DEPS/MRYIPC" \
-  WebMessage/main.swift WebMessage/WebMessageServer.swift "$OBJ/WebSocketAlias.swift" "$OBJ"/*.o \
+  WebMessage/main.swift WebMessage/WebMessageServer.swift WebMessage/MCPServer.swift "$OBJ/WebSocketAlias.swift" "$OBJ"/*.o \
   -L WebMessage/Libraries -lmryipc -Xlinker -needed_library -Xlinker "$OBJ/libwebmessage.dylib" \
   -lsqlite3 -framework CFNetwork -framework Security \
   -o "$OUT/WebMessage"
