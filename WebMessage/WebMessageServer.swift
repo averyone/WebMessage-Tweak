@@ -530,15 +530,13 @@ extension WebMessageServer {
     if let docidStr = request.params["docid"]  {
       if docidStr.prefix(4) == "chat" && !docidStr.contains("@") && docidStr.count >= 20 {
         let groupAvatar = try! db!.prepare("""
-                            SELECT filename FROM attachment
-                            WHERE ROWID in
-                              (SELECT attachment_id FROM message_attachment_join WHERE message_id in
-                                (SELECT ROWID FROM message WHERE group_action_type IS 1 AND cache_has_attachments IS 1 AND ROWID IN
-                                  (SELECT message_id FROM chat_message_join WHERE chat_id IN
-                                    (SELECT ROWID FROM chat WHERE chat_identifier IS ?)
-                                  ) ORDER BY date DESC
-                                )
-                              )
+                            SELECT filename FROM chat
+                            INNER JOIN chat_message_join AS CMJ ON (CMJ.chat_id = chat.ROWID)
+                            CROSS JOIN message_attachment_join AS MAJ ON (MAJ.message_id = CMJ.message_id)
+                            CROSS JOIN message ON (message.ROWID = CMJ.message_id)
+                            INNER JOIN attachment ON (attachment.ROWID = MAJ.attachment_id)
+                            WHERE chat_identifier = ? AND group_action_type = 1 AND cache_has_attachments = 1
+                            ORDER BY message.date DESC
                             LIMIT 1
         """)
         
