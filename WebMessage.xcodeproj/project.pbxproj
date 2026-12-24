@@ -16,6 +16,7 @@
 		8F9FC989257113E50014E7CC /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F9FC988257113E50014E7CC /* main.swift */; platformFilter = ios; };
 		8F9FC98C257116240014E7CC /* Telegraph in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 8F9FC98B257116240014E7CC /* Telegraph */; };
 		8F9FC990257116A00014E7CC /* WebMessageServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F9FC98F257116A00014E7CC /* WebMessageServer.swift */; platformFilter = ios; };
+		8F9FC9A0257116A00014E7CC /* MCPServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F9FC9A1257116A00014E7CC /* MCPServer.swift */; platformFilter = ios; };
 		8F9FC997257133BF0014E7CC /* SQLite in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 8F9FC996257133BF0014E7CC /* SQLite */; };
 /* End PBXBuildFile section */
 
@@ -88,6 +89,7 @@
 		8F9FC987257113E40014E7CC /* WebMessage-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "WebMessage-Bridging-Header.h"; sourceTree = "<group>"; };
 		8F9FC988257113E50014E7CC /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		8F9FC98F257116A00014E7CC /* WebMessageServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebMessageServer.swift; sourceTree = "<group>"; };
+		8F9FC9A1257116A00014E7CC /* MCPServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServer.swift; sourceTree = "<group>"; };
 		8F9FC99225711F190014E7CC /* Application Support */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "Application Support"; sourceTree = "<group>"; };
 		8FE51EDC257530F400D93E7A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		8FF0A1332575429C001775BD /* WebMessagePreferences.xcodeproj */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.pb-project"; name = WebMessagePreferences.xcodeproj; path = WebMessagePreferences/WebMessagePreferences.xcodeproj; sourceTree = "<group>"; };
@@ -244,6 +246,7 @@
 				8F9FC988257113E50014E7CC /* main.swift */,
 				8F9FC987257113E40014E7CC /* WebMessage-Bridging-Header.h */,
 				8F9FC98F257116A00014E7CC /* WebMessageServer.swift */,
+				8F9FC9A1257116A00014E7CC /* MCPServer.swift */,
 				8FE51EDC257530F400D93E7A /* Info.plist */,
 				8F95B1D3257A8B730027112F /* IPCSender.m */,
 				8F95B1D8257A8C510027112F /* IPCSender.h */,
@@ -453,6 +456,7 @@
 				8F95B1B525799A450027112F /* Makefile in Sources */,
 				8F9FC989257113E50014E7CC /* main.swift in Sources */,
 				8F9FC990257116A00014E7CC /* WebMessageServer.swift in Sources */,
+				8F9FC9A0257116A00014E7CC /* MCPServer.swift in Sources */,
 				8F95B1D4257A8B730027112F /* IPCSender.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
