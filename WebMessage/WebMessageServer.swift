@@ -402,15 +402,17 @@ extension WebMessageServer {
     displayNames.removeAllObjects()
     let id = data["id"].string ?? "0"
     let messages = try! db!.prepare("""
-        SELECT message_id, service_name, text, date, is_from_me, cache_has_attachments, chat.room_name,
-               chat_identifier, handle.id, date_delivered, date_read, message.guid, subject, payload_data, balloon_bundle_id FROM "message"
-        INNER JOIN "chat_message_join" AS CMJ ON ("message_id" = "message"."ROWID")
-        LEFT JOIN "chat" ON ("chat"."ROWID" = CMJ."chat_id")
+        SELECT message.ROWID, service_name, text, date, is_from_me, cache_has_attachments, chat.room_name,
+               chat_identifier, handle.id, date_delivered, date_read, message.guid, subject, payload_data, balloon_bundle_id FROM "chat"
+        CROSS JOIN "message" ON ("message"."ROWID" IN
+          (SELECT CMJ."message_id" FROM "chat_message_join" AS CMJ
+           CROSS JOIN "message" AS m ON (m."ROWID" = CMJ."message_id")
+           WHERE CMJ."chat_id" = "chat"."ROWID" AND m.associated_message_guid IS NULL
+           ORDER BY CMJ."message_date" DESC, CMJ."message_id" DESC LIMIT ?2 + ?3))
         LEFT JOIN "handle" ON (handle."ROWID" = message."handle_id")
-        WHERE chat.chat_identifier = ?
-        AND associated_message_guid IS NULL
-        ORDER BY "message"."date" DESC
-        LIMIT ? OFFSET ?
+        WHERE chat.chat_identifier = ?1
+        ORDER BY "message"."date" DESC, "message"."ROWID" DESC
+        LIMIT ?2 OFFSET ?3
       """)
     
     var messagesJson : [[String:Any]] = [[String:Any]]()
