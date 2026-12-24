@@ -39,3 +39,31 @@ launchctl stop com.sgtaziz.webmessage
 It then listens at `http://localhost:8181/mcp`, on the device only, and expects the header `Authorization: Bearer <token>`. To try it from a computer, forward the port over SSH: `ssh -L 8181:localhost:8181 root@<device>`.
 
 Anyone with the token can read all of your messages, including login codes. If you make the server reachable from elsewhere, use HTTPS and expose only port 8181, never the port the WebMessage app uses.
+
+### Reaching it from anywhere
+The device can open its own [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/), so no computer has to stay on. You need a domain on Cloudflare, and your messages will pass through Cloudflare.
+
+1. In Cloudflare, create a tunnel with one public hostname, pointing to `http://localhost:8181`.
+2. Add a firewall rule blocking that hostname for everyone except the service you will connect from, such as [Anthropic's addresses](https://platform.claude.com/docs/en/api/ip-addresses) for Claude. Bot Fight Mode can also block it, and ignores firewall exceptions.
+3. Build the tunnel program and copy it over:
+
+   ```
+   ./build-cloudflared-ios14.sh
+   scp LatestBuild/cloudflared/cloudflared root@<device>:/usr/bin/
+   scp LatestBuild/cloudflared/com.sgtaziz.webmessage.tunnel.plist root@<device>:/Library/LaunchDaemons/
+   ```
+4. On the device, save the tunnel's token (paste it, then press Return and Ctrl-D) and start the tunnel:
+
+   ```
+   (umask 077; cat > "/Library/Application Support/WebMessage/tunnel-token")
+   chown root:wheel /Library/LaunchDaemons/com.sgtaziz.webmessage.tunnel.plist
+   launchctl load /Library/LaunchDaemons/com.sgtaziz.webmessage.tunnel.plist
+   ```
+5. Connect to `https://<hostname>/mcp` with the `Authorization` header above.
+
+After a restart, neither the server nor the tunnel runs until the device is jailbroken again. To remove the tunnel, delete it in Cloudflare, then on the device:
+
+```
+launchctl unload /Library/LaunchDaemons/com.sgtaziz.webmessage.tunnel.plist
+rm /Library/LaunchDaemons/com.sgtaziz.webmessage.tunnel.plist /usr/bin/cloudflared "/Library/Application Support/WebMessage/tunnel-token"
+```
