@@ -474,7 +474,7 @@ extension WebMessageServer {
         
         if (type == "image/heic" || filename.components(separatedBy: ".").last! == "heic") && transcode {
           let image = UIImage(contentsOfFile: safePath)
-          imageData = image?.pngData() ?? Data.init(capacity: 0)
+          imageData = image?.jpegData(compressionQuality: 1) ?? Data.init(capacity: 0)
         } else if type == "video/quicktime" && transcode {
           let transcodedVideo = transcodeVideo(at: URL(fileURLWithPath: safePath))
           let transcodedData = transcodedVideo.0
@@ -804,7 +804,7 @@ extension WebMessageServer {
     
     let reactions = try! db!.prepare("""
                     SELECT message_id, service_name, text, max(date), is_from_me, chat.room_name, chat_identifier,
-                           date_delivered, date_read, message.guid, associated_message_type, associated_message_guid FROM "message"
+                           date_delivered, date_read, message.guid, associated_message_type, associated_message_guid, handle.id FROM "message"
                     INNER JOIN "chat_message_join" AS CMJ ON ("message_id" = "message"."ROWID")
                     LEFT JOIN "chat" ON ("chat"."ROWID" = CMJ."chat_id")
                     LEFT JOIN "handle" ON (handle."ROWID" = message."handle_id")
@@ -828,6 +828,10 @@ extension WebMessageServer {
       reactionJson["guid"] = reaction[9] ?? ""
       reactionJson["personId"] = reactionJson["chatId"]
       reactionJson["reactionType"] = reaction[10]!
+      
+      let authorData = getDisplayName(chat_id: reaction[12] as? String ?? "")
+      reactionJson["author"] = authorData[0]
+      reactionJson["authorDocid"] = authorData[1]
       
       if (reaction[11] as! String).prefix(2) == "bp" {
         let associated_message_guid_split = (reaction[11] as! String).split(separator: ":")
