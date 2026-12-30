@@ -20,6 +20,8 @@ public class WebMessageServer: NSObject {
   var db: Connection?
   var contactsDB: Connection?
   var imageDB: Connection?
+  var searchIndex: Connection? // Created by the first search
+  var searchIndexVersion: Int64?
   var server: Server!
   var mcpServer: Server?
   var webSocketClient: WebSocketClient!
