@@ -23,6 +23,9 @@ public class WebMessageServer: NSObject {
   var searchIndex: Connection? // Created by the first search
   var searchIndexVersion: Int64?
   var mcpSends: [Date] = [] // In the last minute
+  var scheduled: [ScheduledMessage] = [] // Earliest first
+  var scheduleTimer: DispatchSourceTimer?
+  let mcpLock = NSLock() // For the three above
   var server: Server!
   var mcpServer: Server?
   var webSocketClient: WebSocketClient!

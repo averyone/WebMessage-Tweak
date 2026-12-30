@@ -51,6 +51,8 @@ touch "/Library/Application Support/WebMessage/mcp-allow-sending"
 
 It can only send text, only in chats that already exist, and at most 5 messages a minute.
 
+Messages can also be scheduled, up to 20 at a time. You approve these when they are scheduled, and they are then sent without asking again. If the device is off when one is due, it is sent only if the server is back within 10 minutes; after that it is marked as missed. Any that come due while sending is turned off are also marked as missed. Nothing notifies you of this, so ask your assistant to list the scheduled messages if you want to check. Their text is kept on the device, in `mcp-scheduled.json`, for at least a week after they are due.
+
 ### Reaching it from anywhere
 The device can open its own [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/), so no computer has to stay on. You need a domain on Cloudflare, and your messages will pass through Cloudflare.
 
