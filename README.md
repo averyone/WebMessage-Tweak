@@ -26,8 +26,8 @@ If you would like to support my work, you can donate using [this link](https://p
 ## Build Environment
 This package uses [MonkeyDev](https://github.com/AloneMonkey/MonkeyDev/wiki/Installation) for its environment, alongside Theos for the Preferences.
 
-## MCP server (read-only)
-The tweak can also serve your messages to AI assistants over the [Model Context Protocol](https://modelcontextprotocol.io). It can list chats, read messages, search for words or phrases across every conversation, find contacts and view images. It can't send, delete or mark anything as read.
+## MCP server
+The tweak can also serve your messages to AI assistants over the [Model Context Protocol](https://modelcontextprotocol.io). It can list chats, read messages, search for words or phrases across every conversation, find contacts and view images. It can't delete or mark anything as read, and it can't send unless you [allow it](#sending-messages).
 
 It is off until you create a token on the device, then restart the tweak:
 
@@ -39,6 +39,17 @@ launchctl stop com.sgtaziz.webmessage
 It then listens at `http://localhost:8181/mcp`, on the device only, and expects the header `Authorization: Bearer <token>`. To try it from a computer, forward the port over SSH: `ssh -L 8181:localhost:8181 root@<device>`.
 
 Anyone with the token can read all of your messages, including login codes. If you make the server reachable from elsewhere, use HTTPS and expose only port 8181, never the port the WebMessage app uses.
+
+### Sending messages
+Sending is off by default. To allow it, create this file on the device; delete the file to turn it off again. Neither needs a restart, but your assistant may take an hour or a reconnect to notice.
+
+```
+touch "/Library/Application Support/WebMessage/mcp-allow-sending"
+```
+
+**Consider the risk first.** Anyone can text you, and a message could be written to trick the assistant into sending something as you. Anyone with the token can also send as you. Keep your assistant's approval prompt on for `send_message`, and read each message before you approve it: the server can't check that you did.
+
+It can only send text, only in chats that already exist, and at most 5 messages a minute.
 
 ### Reaching it from anywhere
 The device can open its own [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/), so no computer has to stay on. You need a domain on Cloudflare, and your messages will pass through Cloudflare.
