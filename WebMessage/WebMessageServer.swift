@@ -22,6 +22,7 @@ public class WebMessageServer: NSObject {
   var imageDB: Connection?
   var searchIndex: Connection? // Created by the first search
   var searchIndexVersion: Int64?
+  var mcpSends: [Date] = [] // In the last minute
   var server: Server!
   var mcpServer: Server?
   var webSocketClient: WebSocketClient!
