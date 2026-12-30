@@ -11,6 +11,7 @@
 
 import Foundation
 import ImageIO
+import SQLite
 import Telegraph
 
 private let tokenPath = "/Library/Application Support/WebMessage/mcp-token"
@@ -291,12 +292,12 @@ extension WebMessageServer {
     }
     
     displayNames.removeAllObjects()
-    let matches = try db!.prepare("""
-        SELECT message.ROWID, CMJ.message_date, chat_identifier FROM message
-        CROSS JOIN chat_message_join AS CMJ ON (CMJ.ROWID = (SELECT ROWID FROM chat_message_join WHERE message_id = message.ROWID LIMIT 1))
-        CROSS JOIN chat ON (chat.ROWID = CMJ.chat_id)
-        WHERE associated_message_guid IS NULL AND \(patterns.map { _ in "text LIKE ? ESCAPE '\\'" }.joined(separator: " AND "))
-        ORDER BY message.date DESC, message.ROWID DESC
+    let matches = try updatedSearchIndex().prepare("""
+        SELECT id, CMJ.message_date, chat_identifier FROM texts
+        CROSS JOIN sms.chat_message_join AS CMJ ON (CMJ.ROWID = (SELECT ROWID FROM sms.chat_message_join WHERE message_id = id LIMIT 1))
+        CROSS JOIN sms.chat ON (chat.ROWID = CMJ.chat_id)
+        WHERE \(patterns.map { _ in "text LIKE ? ESCAPE '\\'" }.joined(separator: " AND "))
+        ORDER BY date DESC, id DESC
         LIMIT \(limit) OFFSET \(offset)
       """, patterns)
     
@@ -323,6 +324,34 @@ extension WebMessageServer {
     }
     
     return excerpts.map { ["chat_id": $0.chat, "name": getDisplayName(chat_id: $0.chat)[0], "messages": $0.messages] }
+  }
+  
+  /// The text of every message, in memory. Reading it from sms.db means reading the whole file, which is slow whenever iOS hasn't kept it cached.
+  private func updatedSearchIndex() throws -> Connection {
+    if searchIndex == nil {
+      let index = try Connection(.inMemory)
+      try index.execute("""
+          ATTACH '/var/mobile/Library/SMS/sms.db' AS sms;
+          CREATE TABLE texts (id INTEGER PRIMARY KEY, date INTEGER, text TEXT);
+          CREATE INDEX texts_date ON texts (date DESC, id DESC);
+        """)
+      searchIndex = index
+    }
+    
+    let index = searchIndex!
+    let version = try index.scalar("PRAGMA sms.data_version") as? Int64
+    if version != searchIndexVersion {
+      // Drops deleted messages, and reads the newest ones again in case they have changed. The + avoids reading all of sms.db.
+      try index.transaction {
+        try index.execute("""
+            DELETE FROM texts WHERE id > (SELECT max(id) FROM texts) - 1000 OR id NOT IN (SELECT +ROWID FROM sms.message);
+            INSERT INTO texts SELECT ROWID, date, text FROM sms.message
+              WHERE ROWID > (SELECT ifnull(max(id), 0) FROM texts) AND associated_message_guid IS NULL AND text NOT NULL;
+          """)
+      }
+      searchIndexVersion = version
+    }
+    return index
   }
   
   /// Turns a query into one LIKE pattern for each word or quoted phrase
