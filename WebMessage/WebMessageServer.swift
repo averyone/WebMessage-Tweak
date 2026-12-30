@@ -577,7 +577,7 @@ extension WebMessageServer {
   func searchContacts(_ text: String?) -> [[String:Any]] {
     var result : [[String:Any]] = [[String:Any]]()
     
-    if let searchStr = text  {
+    if let searchStr = text, searchStr.utf8.count <= 1000 { // SQLite refuses very long patterns, which would crash the server
       let contacts = try! contactsDB!.prepare("""
         SELECT COALESCE(c0First, '') || ' ' || COALESCE(c1Last, '') AS fullname, c16Phone, c17Email FROM ABPersonFullTextSearch_content
         WHERE (c16Phone LIKE ? OR fullname LIKE ? OR c17Email LIKE ?) AND (c16Phone NOT NULL OR c17Email NOT NULL)
